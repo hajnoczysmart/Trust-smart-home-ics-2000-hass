@@ -231,6 +231,17 @@ The diagnostics file shows which devices are read from the hub (`security_lan`),
 the hub's raw answers and their timing (`local_status_probe`), and an acknowledgement test
 (`local_status_ack_test`, a few seconds).
 
+## P1 energy module
+
+The hub uploads fresh P1 values to the cloud only for a few minutes after the app's energy
+screen asked for them (issue #3): the app calls `entity.php?action=check` for the P1 module
+every 10 s while that screen is open, and without it the cloud keeps returning the last
+uploaded values, which can be hours old. The integration makes the same request every 30 s
+and takes the P1 values from its answer. The P1 sensors carry `status_version` (it goes up
+with every upload), `status_version_changed` and `last_check`: when `status_version` stops
+moving, the values are stale rather than unchanged. After three failed requests in a row the
+integration falls back to the ordinary status request.
+
 ## Light colours
 
 Zigbee colour lights keep several colour values at once (hue/saturation, xy, colour

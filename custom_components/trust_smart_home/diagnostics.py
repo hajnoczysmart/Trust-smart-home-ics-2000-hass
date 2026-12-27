@@ -116,6 +116,12 @@ async def async_get_config_entry_diagnostics(
         {"time": t, "device": names.get(eid, eid), "id": eid, "index": i, "old": o, "new": n, "source": src}
         for t, eid, i, o, n, src in list(coordinator.change_log)[-150:]
     ]
+    result["energy_check"] = {
+        "active": coordinator.energy_check_ok,
+        "status_version": coordinator.energy_status_version,
+        "status_version_changed": coordinator.energy_status_changed,
+        "last_check": coordinator.energy_last_check,
+    }
     result["security_lan"] = {
         "read_on_lan": sorted(coordinator.security_lan),
         "cloud_only": sorted(coordinator.security_lan_bad),

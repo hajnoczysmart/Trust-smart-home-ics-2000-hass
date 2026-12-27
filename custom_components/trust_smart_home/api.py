@@ -395,6 +395,42 @@ class TrustClient:
                     break
         return out
 
+    def check_status(self, entity_id: int) -> tuple[list[int], int] | None:
+        """One entity's status through entity.php?action=check, as the app's
+        energy screen asks for the P1 module every 10 s while it is open.
+
+        Observed (issue #3): the hub uploads fresh P1 values only for a few
+        minutes after the app asked this way; get-multiple alone returns the
+        last uploaded values, which can be hours old. The answer is a JSON
+        array [data_version, data, status_version, status], status being
+        base64(IV + AES). Returns (functions, status_version), or None."""
+        raw = self._post(
+            "entity.php",
+            {
+                "action": "check",
+                "email": self.email,
+                "mac": self.mac or "",
+                "password_hash": self.password,
+                "entity_id": str(int(entity_id)),
+            },
+        )
+        if not isinstance(raw, list) or len(raw) < 4 or not raw[3]:
+            return None
+        try:
+            version = int(raw[2])
+            decoded = json.loads(decrypt(raw[3], self.aes_key or ""))
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Undecodable check answer for %s: %s", entity_id, err)
+            return None
+        if not isinstance(decoded, dict):
+            return None
+        for kind in ENTITY_KINDS:
+            if isinstance(decoded.get(kind), dict):
+                functions = decoded[kind].get("functions") or []
+                if isinstance(functions, list):
+                    return [_as_int(v) for v in functions[:256]], version
+        return None
+
     # ---- commands --------------------------------------------------------
 
     def send(

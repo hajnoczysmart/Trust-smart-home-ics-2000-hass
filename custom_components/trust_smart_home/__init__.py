@@ -14,7 +14,7 @@ from homeassistant.helpers.event import async_track_time_interval
 from .api import TrustApiError, TrustAuthError, TrustClient
 from .catalog import TrustDevice, parse_sync
 from .const import CONF_HOME, DOMAIN, MANUFACTURER, PLATFORMS
-from .coordinator import SECURITY_LAN_INTERVAL, TrustCoordinator
+from .coordinator import ENERGY_CHECK_INTERVAL, SECURITY_LAN_INTERVAL, TrustCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -96,6 +96,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         async_track_time_interval(
             hass, coordinator.async_security_tick, SECURITY_LAN_INTERVAL
         )
+    )
+    # the P1 module is asked like the app's energy screen does (issue #3)
+    entry.async_on_unload(
+        async_track_time_interval(hass, coordinator.async_energy_tick, ENERGY_CHECK_INTERVAL)
     )
 
     async def _refresh_hub_info(_now: object) -> None:

@@ -25,6 +25,7 @@ from .api import (
     TrustClient,
 )
 from .catalog import (
+    ENERGY_MODULE,
     TrustDevice,
     derive_group_status,
     group_state_indexes,
@@ -78,6 +79,11 @@ SLOW_PER_ROUND = 3
 # seconds a device keeps its last value while the cloud fails (then unavailable);
 # the cloud often fails or takes 15-38 s between answers (measured), so 30 s made
 # cloud-only devices flicker to unavailable every few minutes
+# The P1 module is asked through entity.php?action=check, like the app's energy
+# screen (every 10 s there): the hub uploads fresh P1 values only for a few
+# minutes after such a request (issue #3). Well within that window here.
+ENERGY_CHECK_INTERVAL = timedelta(seconds=30)
+ENERGY_CHECK_FAILURES = 3  # failed checks in a row before get-multiple takes over again
 STALE_GRACE = 300.0
 # After our own command the hub reports the old value (or values of earlier
 # commands still queued) for a while: measured up to 6 s while a slider is moved.
@@ -155,6 +161,13 @@ class TrustCoordinator(DataUpdateCoordinator[dict[int, list[int]]]):
         self._security_paused_until = 0.0
         self._security_running = False
         self._commands_in_flight = 0
+        # P1 module read through entity.php?action=check (see ENERGY_CHECK_INTERVAL)
+        self.energy_check_ok = False
+        self._energy_check_failures = 0
+        self._energy_check_running = False
+        self.energy_status_version: int | None = None
+        self.energy_status_changed: str | None = None  # when the version last changed (UTC ISO)
+        self.energy_last_check: str | None = None
         self._security_quiet_until = 0.0
         self.security_busy_rounds = 0
         self._light_next = 0  # rounds in which the hub only said busy
@@ -246,7 +259,7 @@ class TrustCoordinator(DataUpdateCoordinator[dict[int, list[int]]]):
         ids = self._poll_ids()
         order = self._local_candidates()
         in_order = set(order)
-        on_lan = self.security_on_lan()
+        on_lan = self.security_on_lan() | self.energy_on_check()
         cloud_ids = [
             i
             for i in ids
@@ -337,6 +350,57 @@ class TrustCoordinator(DataUpdateCoordinator[dict[int, list[int]]]):
         return {k: list(v) for k, v in self._statuses.items()}
 
     # ---- security system on the LAN --------------------------------------
+
+    def _energy_module(self) -> TrustDevice | None:
+        return next(
+            (
+                d
+                for d in self.devices.values()
+                if d.kind == "module" and d.device_type == ENERGY_MODULE
+            ),
+            None,
+        )
+
+    def energy_on_check(self) -> set[int]:
+        """The P1 module while it is read through action=check (left out of
+        get-multiple, whose older values would overwrite the fresh ones)."""
+        dev = self._energy_module()
+        return {dev.id} if dev is not None and self.energy_check_ok else set()
+
+    async def async_energy_tick(self, _now: Any = None) -> None:
+        """Ask the cloud for the P1 module like the app's energy screen does,
+        which keeps the hub uploading fresh values (issue #3)."""
+        dev = self._energy_module()
+        if dev is None or self._energy_check_running:
+            return
+        self._energy_check_running = True
+        try:
+            result = await self.hass.async_add_executor_job(
+                self.client.check_status, dev.id
+            )
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("P1 check failed: %s", err)
+            result = None
+        finally:
+            self._energy_check_running = False
+        self.energy_last_check = dt_util.utcnow().isoformat(timespec="seconds")
+        if result is None:
+            self._energy_check_failures += 1
+            if self._energy_check_failures >= ENERGY_CHECK_FAILURES:
+                self.energy_check_ok = False  # get-multiple takes over again
+            return
+        status, version = result
+        self._energy_check_failures = 0
+        self.energy_check_ok = True
+        if version != self.energy_status_version:
+            self.energy_status_version = version
+            self.energy_status_changed = self.energy_last_check
+        self._last_seen[dev.id] = time.monotonic()
+        self.stale_ids.discard(dev.id)
+        self._merge({dev.id: status})
+        # also when the values did not change: the version attributes may have
+        self.data = {k: list(v) for k, v in self._statuses.items()}
+        self.async_update_listeners()
 
     def security_on_lan(self) -> set[int]:
         """Security devices currently read on the LAN (left out of the cloud poll)."""

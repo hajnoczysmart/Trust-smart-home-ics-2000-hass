@@ -23,6 +23,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from .catalog import (
+    ENERGY_MODULE,
     SensorSpec,
     TrustDevice,
     can_estimate_power,
@@ -124,6 +125,20 @@ class TrustSensor(TrustEntity, SensorEntity):
     @property
     def native_value(self) -> Any:
         return sensor_value(self.spec.kind, self.value(self.spec.index))
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """P1 module: how fresh the cloud's values are (issue #3). The status
+        version goes up each time the hub uploads; when it stops moving, the
+        values are stale, not merely unchanged."""
+        if self.trust.device_type != ENERGY_MODULE:
+            return None
+        c = self.coordinator
+        return {
+            "status_version": c.energy_status_version,
+            "status_version_changed": c.energy_status_changed,
+            "last_check": c.energy_last_check,
+        }
 
 
 class TrustRawStatus(TrustEntity, SensorEntity):
